@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Arsip OCR Camera — Demo</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;padding:0;background:#fff;color:#111}
+    .app{display:flex;flex-wrap:wrap;gap:16px;padding:16px}
+    .camera, .form{flex:1 1 420px;min-width:320px}
+    video{width:100%;border-radius:8px;background:#000}
+    canvas{display:none}
+    .controls{display:flex;gap:8px;margin-top:8px}
+    button{padding:10px 12px;border-radius:8px;border:0;background:#111;color:#fff;cursor:pointer}
+    .preview{display:flex;gap:12px;align-items:flex-start}
+    label{font-weight:700;margin-top:8px;display:block}
+    input[type=text], textarea, select{width:100%;padding:8px;border-radius:6px;border:1px solid #ddd;margin-top:6px}
+    .small{font-size:13px;color:#555}
+    .extracted{white-space:pre-wrap;background:#f8f8f8;padding:8px;border-radius:6px;border:1px dashed #ddd;max-height:220px;overflow:auto}
+    .topbar{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:#111;color:#fff}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>Arsip OCR Camera — Demo</div>
+    <div class="small">Fadel — otomatis isi form & buka Google Form</div>
+  </div>
+
+  <div class="app">
+    <div class="camera">
+      <video id="video" playsinline autoplay></video>
+      <canvas id="canvas"></canvas>
+      <div class="controls">
+        <button id="capture">📸 Ambil Foto</button>
+        <button id="ocr">🔎 Jalankan OCR</button>
+        <button id="flip">🔁 Flip Camera</button>
+        <button id="download">⬇️ Download Foto</button>
+      </div>
+      <div style="margin-top:8px" class="small">Tip: Arahkan ke pojok kanan atas untuk mendapatkan <strong>Kode Arsip</strong> (mis. MJD04) — kemudian tekan Ambil Foto → OCR.</div>
+
+      <h4>Hasil OCR (mentah):</h4>
+      <div id="text" class="extracted">Belum ada hasil OCR.</div>
+    </div>
+
+    <div class="form">
+      <h3>Preview dan Edit Data</h3>
+      <label>Kode Arsip</label>
+      <input id="field_kode" type="text" placeholder="e.g. MJD04" />
+
+      <label>Jenis Naskah</label>
+      <select id="field_jenis"><option>Legalisasi</option><option>Keterangan</option><option>Laporan</option></select>
+
+      <label>Uraian Informasi Arsip</label>
+      <textarea id="field_uraian" rows="3"></textarea>
+
+      <label>Nomor Naskah</label>
+      <input id="field_nomor" type="text" />
+
+      <label>Kode Klasifikasi</label>
+      <input id="field_klas" type="text" placeholder="PP.02.06 (jika ada)" />
+
+      <label>Tanggal Naskah</label>
+      <input id="field_tanggal" type="text" placeholder="20-07-2023" />
+
+      <label>Tingkat Perkembangan</label>
+      <select id="field_tingkat"><option>Asli</option><option>Salinan</option></select>
+
+      <label>Jumlah</label>
+      <input id="field_jumlah" type="text" value="1" />
+
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button id="openForm">🔗 Buka Google Form (prefill)</button>
+        <button id="copyData">📋 Salin data JSON</button>
+      </div>
+
+      <h4 style="margin-top:14px">Google Form Prefill Link</h4>
+      <div class="small">Masukkan <strong>Link pre-filled</strong> dari Google Form (menu: <em>Get pre-filled link</em>). Aplikasi akan otomatis mengganti nilai parameter pada link tersebut dan membukanya. Jika belum punya, cukup kosongkan dan tekan Buka Form — kamu akan diarahkan ke Form kosong.</div>
+      <input id="prefill_url" type="text" placeholder="https://docs.google.com/forms/d/e/XXX/viewform?usp=pp_url&amp;entry.123=val" />
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@2.1.5/dist/tesseract.min.js"></script>
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const textEl = document.getElementById('text');
+
+    let currentStream = null;
+    let useFront = false;
+
+    async function startCamera(){
+      if (currentStream){
+        currentStream.getTracks().forEach(t=>t.stop());
+      }
+      const constraints = { video: { facingMode: useFront? 'user':'environment' , width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+      currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = currentStream;
+    }
+
+    document.getElementById('flip').addEventListener('click', async ()=>{ useFront = !useFront; await startCamera(); });
+
+    document.getElementById('capture').addEventListener('click', ()=>{
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      // show small preview as data URL in OCR area
+      const data = canvas.toDataURL('image/jpeg',0.9);
+      textEl.textContent = 'Foto berhasil diambil — tekan OCR untuk membaca teks...';
+      lastImageData = data;
+    });
+
+    document.getElementById('download').addEventListener('click', ()=>{
+      if (!canvas.width) return alert('Ambil foto dulu.');
+      const a = document.createElement('a'); a.href = canvas.toDataURL('image/jpeg'); a.download = 'arsip.jpg'; a.click();
+    });
+
+    let lastImageData = null;
+
+    document.getElementById('ocr').addEventListener('click', async ()=>{
+      if (!canvas.width) return alert('Ambil foto dulu.');
+      textEl.textContent = 'OCR sedang berjalan — tunggu beberapa detik...';
+      try{
+        const { data: { text }} = await Tesseract.recognize(canvas, 'eng+ind');
+        textEl.textContent = text;
+        // jalankan ekstraksi sederhana
+        extractFields(text);
+      }catch(e){
+        textEl.textContent = 'OCR gagal: '+e.message;
+      }
+    });
+
+    // heuristik ekstraksi
+    function extractFields(txt){
+      const clean = txt.replace(/\s+/g,' ').trim();
+      // kode arsip: cari token length 3-6 berisi huruf+angka, contoh MJD04 or MJD04
+      const kodeMatch = txt.match(/\b([A-Z]{2,4}\d{2,4})\b/);
+      if (kodeMatch) document.getElementById('field_kode').value = kodeMatch[1];
+
+      // tanggal: dd month yyyy atau dd-mm-yyyy
+      const monthNames = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember)';
+      const dateRegex = new RegExp('(\\b\d{1,2}[- /.]\\d{1,2}[- /.]\\d{2,4}\\b)|\\b\\d{1,2}\\s+'+monthNames+'\\s+\\d{4}\\b','i');
+      const tdate = txt.match(dateRegex);
+      if (tdate) document.getElementById('field_tanggal').value = tdate[0];
+
+      // nomor naskah: cari pattern dengan slash / dan angka
+      const nomor = txt.match(/\b[0-9]{1,4}\/[^\n]{3,60}\b/);
+      if (nomor) document.getElementById('field_nomor').value = nomor[0];
+      else{
+        // alternative: look for line containing "No" or "Nomor"
+        const lines = txt.split(/\n/).map(l=>l.trim()).filter(Boolean);
+        for (let l of lines){
+          if (/^No\b|^Nomor\b|/i.test(l)){
+            const after = l.replace(/^No(?:mor)?\s*[:.-]?\s*/i,'');
+            if (after) { document.getElementById('field_nomor').value = after; break; }
+          }
+        }
+      }
+
+      // uraian: try to find line containing 'Perihal' or 'Perihal :' and take following words
+      const perihal = txt.match(/Perihal\s*[:.-]?\s*(.{10,200})/i);
+      if (perihal) document.getElementById('field_uraian').value = perihal[1].trim();
+      else{
+        // fallback: take first long sentence
+        const sentences = clean.split(/[.?!]+/).map(s=>s.trim()).filter(s=>s.length>20);
+        if (sentences.length) document.getElementById('field_uraian').value = sentences[0];
+      }
+
+      // klasifikasi: find pattern like PP.02.06
+      const klas = txt.match(/[A-Z]{1,3}\.\d{2}\.\d{2}/);
+      if (klas) document.getElementById('field_klas').value = klas[0];
+
+      // jenis default to Legalisasi
+      document.getElementById('field_jenis').value = 'Legalisasi';
+      document.getElementById('field_tingkat').value = 'Asli';
+      document.getElementById('field_jumlah').value = '1';
+    }
+
+    // Open Google Form: if prefill url provided, try to replace values
+    document.getElementById('openForm').addEventListener('click', ()=>{
+      const pre = document.getElementById('prefill_url').value.trim();
+      const data = {
+        kode: document.getElementById('field_kode').value,
+        jenis: document.getElementById('field_jenis').value,
+        uraian: document.getElementById('field_uraian').value,
+        nomor: document.getElementById('field_nomor').value,
+        klas: document.getElementById('field_klas').value,
+        tanggal: document.getElementById('field_tanggal').value,
+        tingkat: document.getElementById('field_tingkat').value,
+        jumlah: document.getElementById('field_jumlah').value
+      };
+
+      if (!pre){
+        // open the provided share link (fallback) — open blank google form (can't auto-fill without keys)
+        alert('Belum memasukkan pre-filled Google Form link. Aku akan membuka link Form yang kamu berikan kosong (kamu bisa isi manual). Kalau mau auto-fill, klik Get pre-filled link di Google Form lalu paste hasilnya di input bawah.');
+        // if user pasted a non-prefill view link, open it (attempt)
+        window.open('https://docs.google.com/forms/d/e/GeTWBzW7xQcc1JXv9/viewform','_blank');
+        return;
+      }
+
+      try{
+        const url = new URL(pre);
+        // replace each query param value with our data if param exists
+        for (const [k,v] of url.searchParams.entries()){
+          // heuristik map: if param value in prefill equals placeholder name like {kode} replace, otherwise try to set all
+          // We'll set all params to best-effort mapping: if key contains 'entry' keep but set to matching field by index hints
+        }
+        // Simple approach: build a new URL with same base and map by user-guided mapping
+        // We'll attempt best-effort mapping by field names in param key (if present)
+        const newParams = new URLSearchParams();
+        for (const [k,v] of url.searchParams.entries()){
+          const key = k.toLowerCase();
+          let val = '';
+          if (key.includes('kode')||key.includes('arsip')||key.includes('entry')){
+            // try to detect which field: prefer kode if the original param name hints kode
+            // fallback: try match typical order by checking if key contains digits index
+            // we'll choose to set common fields by checking value of key name
+          }
+          // determine mapping by searching for name fragments in key
+          if (key.includes('kode')||key.includes('arsip')) val = data.kode;
+          else if (key.includes('jenis')) val = data.jenis;
+          else if (key.includes('ura')) val = data.uraian;
+          else if (key.includes('perihal')||key.includes('uraian')) val = data.uraian;
+          else if (key.includes('nomor')) val = data.nomor;
+          else if (key.includes('klas')) val = data.klas;
+          else if (key.includes('tanggal')||key.includes('date')) val = data.tanggal;
+          else if (key.includes('tingkat')||key.includes('status')) val = data.tingkat;
+          else if (key.includes('jumlah')||key.includes('qty')) val = data.jumlah;
+          else {
+            // default: try to fill with uraian or kode
+            val = data.uraian || data.kode;
+          }
+          newParams.set(k, val);
+        }
+        const openUrl = url.origin + url.pathname + '?' + newParams.toString();
+        window.open(openUrl, '_blank');
+      }catch(e){
+        alert('URL Google Form tidak valid. Pastikan kamu mem-paste link "Get pre-filled link" dari Google Form. Error: '+e.message);
+      }
+    });
+
+    document.getElementById('copyData').addEventListener('click', ()=>{
+      const obj = {
+        kode: document.getElementById('field_kode').value,
+        jenis: document.getElementById('field_jenis').value,
+        uraian: document.getElementById('field_uraian').value,
+        nomor: document.getElementById('field_nomor').value,
+        klas: document.getElementById('field_klas').value,
+        tanggal: document.getElementById('field_tanggal').value,
+        tingkat: document.getElementById('field_tingkat').value,
+        jumlah: document.getElementById('field_jumlah').value
+      };
+      navigator.clipboard.writeText(JSON.stringify(obj, null, 2)).then(()=>{
+        alert('Data disalin ke clipboard (JSON)');
+      });
+    });
+
+    // start camera on load
+    startCamera().catch(e=>{ alert('Tidak dapat mengakses kamera: '+e.message); });
+  </script>
+</body>
+</html>
